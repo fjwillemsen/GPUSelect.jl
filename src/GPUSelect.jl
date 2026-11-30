@@ -78,43 +78,34 @@ end
 Find what GPU hardware is present and return its backend's `PkgId`, or `nothing` if
 nothing is detected.
 
-On Linux, the PCI devices in `/sys/bus/pci/devices` decide: NVIDIA, then AMD, then Intel
-GPUs. Elsewhere, or when no NVIDIA, AMD or Intel GPU is listed there, this probes driver
-libraries instead.
+On Linux, known PCI GPU vendors limit which native drivers are probed. When none
+are detected, all drivers are probed. Vulkan is tried as a fallback.
 """
 function find_gpu_pkgid()::Union{Base.PkgId,Nothing}
     Sys.isapple() && Sys.ARCH === :aarch64 && return Base.PkgId(BACKENDS["Metal"], "Metal")
-    if Sys.islinux()
-        pci = pci_gpu_backends()
-        if pci !== nothing && !isempty(pci)
-            name = first(pci)
-            return Base.PkgId(BACKENDS[name], name)
-        end
-    end
-    return find_gpu_pkgid_from_libraries()
+    pci = Sys.islinux() ? pci_gpu_backends() : nothing
+    return find_gpu_pkgid_from_libraries(pci)
 end
 
-# Detection from driver libraries. A library on the search path does not mean the
-# matching hardware is present (e.g. a CUDA toolkit module loaded on an AMD node), so
-# this is only used when the PCI bus cannot tell.
-function find_gpu_pkgid_from_libraries()::Union{Base.PkgId,Nothing}
-    cuda_lib = Sys.iswindows() ?
-        Libdl.find_library(["nvcuda"]) :
-        Libdl.find_library(["libcuda", "libcuda.so.1", "libcuda.so"])
-    !isempty(cuda_lib) && return Base.PkgId(BACKENDS["CUDA"], "CUDA")
-    amd_lib = Sys.iswindows() ?
-        Libdl.find_library(["amdhip64"]) :
-        Libdl.find_library(["libamdhip64", "libhip_hcc"])
-    # /dev/kfd is a character device, so isfile() is always false for it
-    (!isempty(amd_lib) || (Sys.islinux() && ispath("/dev/kfd"))) &&
-        return Base.PkgId(BACKENDS["AMDGPU"], "AMDGPU")
-    ze_lib = Libdl.find_library(["libze_loader", "ze_loader"])
-    !isempty(ze_lib) && return Base.PkgId(BACKENDS["oneAPI"], "oneAPI")
-    vk_lib = Sys.iswindows() ?
-        Libdl.find_library(["vulkan-1"]) :
-        Libdl.find_library(["libvulkan", "libvulkan.so.1", "libMoltenVK"])
-    !isempty(vk_lib) && return Base.PkgId(BACKENDS["Lava"], "Lava")
-    return nothing
+function find_gpu_pkgid_from_libraries(pci;
+        find_library=Libdl.find_library, kfd_path="/dev/kfd")::Union{Base.PkgId,Nothing}
+    candidates = pci === nothing || isempty(pci) ? GPU_BACKENDS : pci
+    if "CUDA" in candidates
+        lib = find_library(Sys.iswindows() ? ["nvcuda"] : ["libcuda", "libcuda.so.1", "libcuda.so"])
+        isempty(lib) || return Base.PkgId(BACKENDS["CUDA"], "CUDA")
+    end
+    if "AMDGPU" in candidates
+        lib = find_library(Sys.iswindows() ? ["amdhip64"] : ["libamdhip64", "libhip_hcc"])
+        # /dev/kfd is a character device.
+        (!isempty(lib) || (Sys.islinux() && ispath(kfd_path))) &&
+            return Base.PkgId(BACKENDS["AMDGPU"], "AMDGPU")
+    end
+    if "oneAPI" in candidates
+        lib = find_library(["libze_loader", "ze_loader"])
+        isempty(lib) || return Base.PkgId(BACKENDS["oneAPI"], "oneAPI")
+    end
+    lib = find_library(Sys.iswindows() ? ["vulkan-1"] : ["libvulkan", "libvulkan.so.1", "libMoltenVK"])
+    return isempty(lib) ? nothing : Base.PkgId(BACKENDS["Lava"], "Lava")
 end
 
 """

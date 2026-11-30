@@ -78,12 +78,10 @@ GPUSelect.find_gpu_pkgid()    # -> Base.PkgId or nothing
 GPUSelect.installed_backends() # -> Vector{String} from the active manifest
 ```
 
-On Linux, detection reads the PCI vendor of each display controller in `/sys/bus/pci/devices`
-(NVIDIA, then AMD, then Intel), so a driver library that happens to be on the library path (for
-example a CUDA module loaded on an AMD node) does not decide the backend. On other systems, or when
-no such GPU is listed there, it probes driver shared libraries (`libcuda`, `libamdhip64`,
-`libze_loader`, `libvulkan`, …) via `Libdl`. No `nvidia-smi` / `rocm-smi` is required, and it
-works on Windows, Linux, and macOS.
+On Linux, detection uses PCI GPU vendors in `/sys/bus/pci/devices` to restrict the
+native driver search (NVIDIA, then AMD, then Intel). An AMD node with CUDA on its
+library path can still select AMDGPU. When no known PCI GPU is found, all native
+drivers are probed. If none is found, detection tries the Vulkan loader.
 
 ### Verification
 

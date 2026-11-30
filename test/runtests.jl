@@ -58,6 +58,30 @@ end
         end
     end
 
+    @testset "PCI candidates filter driver probes" begin
+        cuda = Sys.iswindows() ? "nvcuda" : "libcuda"
+        amd = Sys.iswindows() ? "amdhip64" : "libamdhip64"
+        vulkan = Sys.iswindows() ? "vulkan-1" : "libvulkan"
+        mktempdir() do dir
+            kfd_path = joinpath(dir, "missing-kfd")
+            function detect(pci, libs; kfd=kfd_path)
+                find_library(names) = any(name -> name in libs, names) ? "found" : ""
+                pkg = GPUSelect.find_gpu_pkgid_from_libraries(pci; find_library, kfd_path=kfd)
+                return pkg === nothing ? nothing : pkg.name
+            end
+            @test detect(["AMDGPU"], (cuda, amd, vulkan)) == "AMDGPU"
+            @test detect(["CUDA", "AMDGPU"], (amd, vulkan)) == "AMDGPU"
+            @test detect(["oneAPI"], (vulkan,)) == "Lava"
+            @test detect(["oneAPI"], ("libze_loader", vulkan)) == "oneAPI"
+            @test detect(nothing, (cuda, vulkan)) == "CUDA"
+            @test detect(String[], (cuda, vulkan)) == "CUDA"
+            @test detect(["CUDA"], ()) === nothing
+            if Sys.islinux()
+                @test detect(["AMDGPU"], (cuda, vulkan); kfd="/dev/null") == "AMDGPU"
+            end
+        end
+    end
+
     @testset "installed_backends" begin
         bs = GPUSelect.installed_backends()
         @test bs isa Vector{String}
