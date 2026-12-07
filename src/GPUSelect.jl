@@ -91,11 +91,24 @@ function current_backend_module(target::Symbol)::Module
 end
 
 """
+    check_functional(mod::Module)
+
+Error if the loaded GPU backend package `mod` reports that it cannot be used. Backend packages
+can load without a working GPU or driver, so a successful load is not enough.
+"""
+function check_functional(mod::Module)
+    Base.invokelatest(getfield(mod, :functional)) ||
+        error("$(nameof(mod)).jl is installed but not functional on this system.")
+    return nothing
+end
+
+"""
     backend_module(target::Symbol, install::Bool, fallback::Bool) -> Module
 
 Resolve `target` to a loaded backend module, installing it first when `install=true`
-and falling back to `KernelAbstractions` (the CPU) with a warning when `fallback=true`.
-Shared by [`Backend`](@ref), [`Storage`](@ref) and [`devices`](@ref).
+and falling back to `KernelAbstractions` (the CPU) with a warning when `fallback=true` and
+the backend is missing, fails to load or is not functional.
+Shared by [`Backend`](@ref), [`Storage`](@ref), [`devices`](@ref) and [`test_types`](@ref).
 """
 function backend_module(target::Symbol, install::Bool, fallback::Bool)::Module
     target ∈ (:CPU, :GPU, :Lava) || error("Unknown target :$target. Use :GPU, :CPU, or :Lava.")
@@ -106,7 +119,9 @@ function backend_module(target::Symbol, install::Bool, fallback::Bool)::Module
         end
     end
     return try
-        current_backend_module(target)
+        mod = current_backend_module(target)
+        target === :GPU && check_functional(mod)
+        mod
     catch e
         fallback || rethrow()
         @warn "GPUSelect: $target unavailable, falling back to CPU." exception=e
@@ -131,7 +146,8 @@ Return a KernelAbstractions backend for the given target.
 
 - `:CPU`: always returns `KernelAbstractions.CPU()`, no package needed.
 - `:GPU`: loads and returns the native GPU backend (CUDA, AMDGPU, Metal, or oneAPI).
-          Falls back to `CPU()` with a warning when `fallback=true`.
+          If it is missing or not functional, falls back to `CPU()` with a warning when
+          `fallback=true`, and errors otherwise.
 - `:Lava`: loads and returns the Lava (Vulkan) backend. On systems without a hardware
            Vulkan GPU, Lava itself may fall back to lavapipe. Falls back to `CPU()` if
            Lava is unavailable.

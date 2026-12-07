@@ -72,6 +72,15 @@ end
         @info "Backend(:GPU) → $(typeof(b))  [GPU $(gpu_installed ? "installed" : "not installed")]"
     end
 
+    @testset "check_functional" begin
+        working = Module(:Working)
+        broken = Module(:Broken)   # loads, but cannot use the GPU
+        Core.eval(working, :(functional() = true))
+        Core.eval(broken, :(functional() = false))
+        @test GPUSelect.check_functional(working) === nothing
+        @test_throws "Broken.jl is installed but not functional" GPUSelect.check_functional(broken)
+    end
+
     @testset "Backend(:Lava)" begin
         bs = GPUSelect.installed_backends()
         lava_installed = "Lava" ∈ bs
